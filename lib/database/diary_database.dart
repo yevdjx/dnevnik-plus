@@ -24,7 +24,7 @@ class DiaryDatabase {
     final db = await openDatabase(
       location.path,
       password: location.password,
-      version: 8,
+      version: 9,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
@@ -45,6 +45,7 @@ class DiaryDatabase {
         await _createWellbeingTables(db);
         await _createImageTable(db);
         await _createMediaTable(db);
+        await _createArcLinksTable(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) await _createArcTables(db);
@@ -54,6 +55,7 @@ class DiaryDatabase {
         if (oldVersion < 6) await _createWellbeingTables(db);
         if (oldVersion < 7) await _createImageTable(db);
         if (oldVersion < 8) await _createMediaTable(db);
+        if (oldVersion < 9) await _createArcLinksTable(db);
       },
     );
     _database = db;
@@ -149,6 +151,58 @@ class DiaryDatabase {
       CREATE INDEX IF NOT EXISTS idx_entry_arcs_arc_id
       ON entry_arcs(arc_id)
     ''');
+  }
+
+  // v9: undirected links between arcs; IDs are stored in ascending order.
+  static Future<void> _createArcLinksTable(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS arc_links (
+        first_arc_id INTEGER NOT NULL,
+        second_arc_id INTEGER NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (first_arc_id, second_arc_id),
+        CHECK (first_arc_id < second_arc_id),
+        FOREIGN KEY (first_arc_id) REFERENCES arcs(id) ON DELETE CASCADE,
+        FOREIGN KEY (second_arc_id) REFERENCES arcs(id) ON DELETE CASCADE
+      )
+    ''');
+    await db.execute('CREATE INDEX IF NOT EXISTS idx_arc_links_second ON arc_links(second_arc_id)');
+  }
+
+  Future<List<ArcLink>> getArcLinks() async {
+    final db = await database;
+    final rows = await db.rawQuery('''
+      SELECT al.first_arc_id, al.second_arc_id,
+             a.name AS first_name, b.name AS second_name
+      FROM arc_links al
+      JOIN arcs a ON a.id = al.first_arc_id
+      JOIN arcs b ON b.id = al.second_arc_id
+      ORDER BY a.name COLLATE NOCASE, b.name COLLATE NOCASE
+    ''');
+    return rows.map(ArcLink.fromMap).toList();
+  }
+
+  /// Returns false if this undirected link already exists.
+  Future<bool> addArcLink(int a, int b) async {
+    if (a == b) throw ArgumentError('Нельзя связать арку с самой собой');
+    final first = a < b ? a : b;
+    final second = a < b ? b : a;
+    final db = await database;
+    final result = await db.insert('arc_links', {
+      'first_arc_id': first,
+      'second_arc_id': second,
+      'created_at': DateTime.now().toIso8601String(),
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    return result != 0;
+  }
+
+  Future<void> removeArcLink(int a, int b) async {
+    final first = a < b ? a : b;
+    final second = a < b ? b : a;
+    final db = await database;
+    await db.delete('arc_links',
+      where: 'first_arc_id = ? AND second_arc_id = ?',
+      whereArgs: [first, second]);
   }
 
   static Future<void> _createMoodTable(DatabaseExecutor db) async {

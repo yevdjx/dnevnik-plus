@@ -243,3 +243,21 @@ class NewDiaryMedia {
   final Uint8List bytes;
   final String mime;
 }
+
+/// Undirected semantic link between two diary arcs.
+class ArcLink {
+  const ArcLink({required this.firstId, required this.secondId,
+    required this.firstName, required this.secondName});
+
+  final int firstId;
+  final int secondId;
+  final String firstName;
+  final String secondName;
+
+  factory ArcLink.fromMap(Map<String, Object?> row) => ArcLink(
+    firstId: row['first_arc_id'] as int,
+    secondId: row['second_arc_id'] as int,
+    firstName: row['first_name'] as String,
+    secondName: row['second_name'] as String,
+  );
+}

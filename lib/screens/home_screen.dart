@@ -4,6 +4,7 @@ import '../database/diary_database.dart';
 import '../models/diary_models.dart';
 import '../security/security_settings_screen.dart';
 import 'arc_detail.dart';
+import 'arc_links_screen.dart';
 import 'entry_detail.dart';
 import 'entry_editor.dart';
 import 'mood_history.dart';
@@ -357,6 +358,15 @@ class _HomeScreenState extends State<HomeScreen> {
     hint: 'Истории, которые продолжаются',
     onAdd: _createArc,
     children: [
+      Card(
+        child: ListTile(
+          leading: const Icon(Icons.hub_outlined, color: _accent),
+          title: const Text('Связи между арками'),
+          subtitle: const Text('Свяжи разные истории своей жизни'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => _open(const ArcLinksScreen()),
+        ),
+      ),
       for (final arc in arcs)
         _directoryItem(
           name: arc.name,
