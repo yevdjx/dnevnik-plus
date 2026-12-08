@@ -1,4 +1,5 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import '../database/diary_database.dart';
 import '../models/diary_models.dart';
@@ -30,6 +31,33 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   static const _moods = ['😢', '😕', '😐', '🙂', '😄'];
   int selectedTab = 0;
+  bool _arcJournalMode = false;
+  static const _modeStorage = FlutterSecureStorage();
+
+  Future<void> _loadJournalMode() async {
+    try {
+      final mode = await _modeStorage.read(key: 'journal_mode_v17');
+      if (!mounted) return;
+      setState(() => _arcJournalMode = mode == 'arcs');
+    } catch (_) {
+      // Keep the default linear mode if device storage is unavailable.
+    }
+  }
+
+  Future<void> _setJournalMode(bool arcsMode) async {
+    setState(() => _arcJournalMode = arcsMode);
+    try {
+      await _modeStorage.write(
+        key: 'journal_mode_v17',
+        value: arcsMode ? 'arcs' : 'linear',
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Не удалось запомнить режим дневника')),
+      );
+    }
+  }
   bool loading = true;
   bool savingMood = false;
   List<DiaryEntry> entries = [];
@@ -41,6 +69,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    _loadJournalMode();
     reload();
   }
 
@@ -243,6 +272,80 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
+  /// One journal, two ways to organize the same entries.
+  Widget _journalModeSection() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const Text('Режим дневника', style: TextStyle(
+        fontSize: 18, fontWeight: FontWeight.w600, color: _ink,
+      )),
+      const SizedBox(height: 9),
+      SegmentedButton<bool>(
+        segments: const [
+          ButtonSegment<bool>(
+            value: false,
+            icon: Icon(Icons.view_agenda_outlined),
+            label: Text('Лента'),
+          ),
+          ButtonSegment<bool>(
+            value: true,
+            icon: Icon(Icons.auto_stories_outlined),
+            label: Text('Арки'),
+          ),
+        ],
+        selected: {_arcJournalMode},
+        onSelectionChanged: (selection) {
+          if (selection.isNotEmpty) _setJournalMode(selection.first);
+        },
+      ),
+      const SizedBox(height: 8),
+      Text(
+        _arcJournalMode
+            ? 'Те же записи, объединённые по смысловым историям. Одна запись может быть в нескольких арках.'
+            : 'Все записи по времени — от новых к старым.',
+        style: const TextStyle(color: _muted, fontSize: 12),
+      ),
+      const SizedBox(height: 14),
+      if (_arcJournalMode) ...[
+        if (arcs.isEmpty)
+          const Card(child: Padding(
+            padding: EdgeInsets.all(18),
+            child: Text('Арки пока не созданы. Добавь их во вкладке «Арки». У записей без арок ничего не изменится.'),
+          ))
+        else ...[
+          Text('Смысловые истории (${arcs.length})', style: const TextStyle(
+            fontSize: 17, fontWeight: FontWeight.w600, color: _ink,
+          )),
+          const SizedBox(height: 6),
+          for (final arc in arcs)
+            _directoryItem(
+              name: arc.name,
+              count: 'Записей: ${arc.entryCount}',
+              icon: Icons.auto_stories_outlined,
+              onTap: () => _open(ArcDetail(arc: arc)),
+            ),
+          const SizedBox(height: 5),
+          TextButton.icon(
+            onPressed: () => setState(() => selectedTab = 1),
+            icon: const Icon(Icons.hub_outlined),
+            label: const Text('Карта арок и управление связями'),
+          ),
+        ],
+      ] else ...[
+        Text('Лента записей (${entries.length})', style: const TextStyle(
+          fontSize: 17, fontWeight: FontWeight.w600, color: _ink,
+        )),
+        const SizedBox(height: 6),
+        if (entries.isEmpty)
+          const Card(child: Padding(
+            padding: EdgeInsets.all(18),
+            child: Text('Пока нет записей. Создай первую!'),
+          ))
+        else
+          for (final entry in entries) _entryCard(entry),
+      ],
+    ],
+  );
   Widget _home() => ListView(
     padding: const EdgeInsets.fromLTRB(16, 10, 16, 28),
     children: [
@@ -260,31 +363,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ),
       ),
       const SizedBox(height: 17),
-      const Text('Последняя запись', style: TextStyle(
-        fontSize: 18, fontWeight: FontWeight.w600, color: _ink,
-      )),
-      const SizedBox(height: 7),
-      if (entries.isEmpty)
-        const Card(child: Padding(
-          padding: EdgeInsets.all(22),
-          child: Text('Пока нет записей. Начни с первой!'),
-        ))
-      else
-        _entryCard(entries.first),
-      if (entries.length > 1) ...[
-        const SizedBox(height: 16),
-        const Text('Другие записи', style: TextStyle(
-          fontSize: 18, fontWeight: FontWeight.w600, color: _ink,
-        )),
-        ...entries.skip(1).take(5).map(_entryCard),
-        TextButton.icon(
-          onPressed: () => _open(_EntryCollectionScreen(
-            title: 'Все записи', entries: entries,
-          )),
-          icon: const Icon(Icons.menu_book_outlined),
-          label: const Text('Посмотреть все записи'),
-        ),
-      ],
+      _journalModeSection(),
       const SizedBox(height: 15),
       const Text('Как ты себя чувствуешь?', style: TextStyle(
         fontSize: 17, fontWeight: FontWeight.w600, color: _ink,
