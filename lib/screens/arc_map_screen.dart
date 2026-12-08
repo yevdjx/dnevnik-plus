@@ -7,7 +7,7 @@ import '../models/diary_models.dart';
 import 'arc_detail.dart';
 import 'arc_links_screen.dart';
 
-/// Visual map of the links created in v1.1; does not modify the database.
+/// Visual graph of existing arc relationships. No database changes.
 class ArcMapScreen extends StatefulWidget {
   const ArcMapScreen({super.key});
 
@@ -18,10 +18,11 @@ class ArcMapScreen extends StatefulWidget {
 class _ArcMapScreenState extends State<ArcMapScreen> {
   static const _accent = Color(0xFF9D783B);
   static const _background = Color(0xFFF9F4ED);
-  static const _diameter = 106.0;
+  static const _muted = Color(0xFF786E64);
 
   List<DiaryArc> _arcs = [];
   List<ArcLink> _links = [];
+  int? _selectedArcId;
   bool _loading = true;
   String? _error;
 
@@ -44,6 +45,9 @@ class _ArcMapScreenState extends State<ArcMapScreen> {
       setState(() {
         _arcs = arcs;
         _links = links;
+        if (!arcs.any((arc) => arc.id == _selectedArcId)) {
+          _selectedArcId = null;
+        }
         _loading = false;
       });
     } catch (error) {
@@ -62,48 +66,88 @@ class _ArcMapScreenState extends State<ArcMapScreen> {
     if (mounted) await _load();
   }
 
-  void _openArc(DiaryArc arc) {
-    Navigator.of(context).push(
+  Future<void> _openArc(DiaryArc arc) async {
+    await Navigator.of(context).push(
       MaterialPageRoute<void>(builder: (_) => ArcDetail(arc: arc)),
     );
+    if (mounted) await _load();
   }
 
-  /// Concentric rings keep small graphs readable without any added package.
-  /// Ring 1 has 6 nodes, ring 2 has 12, etc.
+  DiaryArc? get _selectedArc {
+    for (final arc in _arcs) {
+      if (arc.id == _selectedArcId) return arc;
+    }
+    return null;
+  }
+
+  Set<int> get _relatedIds {
+    final selectedId = _selectedArcId;
+    if (selectedId == null) return <int>{};
+    final ids = <int>{};
+    for (final link in _links) {
+      if (link.firstId == selectedId) ids.add(link.secondId);
+      if (link.secondId == selectedId) ids.add(link.firstId);
+    }
+    return ids;
+  }
+
+  double _diameter(DiaryArc arc) {
+    // Sizes are intentionally capped to avoid overlap on dense maps.
+    return (94 + math.sqrt(math.max(0, arc.entryCount)) * 13)
+        .clamp(94.0, 132.0)
+        .toDouble();
+  }
+
+  /// A regular polygon prevents 3 arcs from appearing in a straight line.
+  /// Larger collections use concentric rings; positions are deterministic.
   (double, Map<int, Offset>) _positions() {
     final count = _arcs.length;
-    var ring = 1;
-    var totalCapacity = 1;
-    while (totalCapacity < count) {
-      totalCapacity += ring * 6;
-      if (totalCapacity < count) ring++;
-    }
-    final radius = math.max(0, ring) * 142.0;
-    final canvasSize = math.max(390.0, 2 * (radius + 120));
-    final center = Offset(canvasSize / 2, canvasSize / 2);
     final positions = <int, Offset>{};
-    if (count == 0) return (canvasSize, positions);
+    if (count == 0) return (520.0, positions);
+    if (count == 1) {
+      positions[_arcs.first.id] = const Offset(260, 260);
+      return (520.0, positions);
+    }
+
+    if (count <= 8) {
+      final radius = math.max(160.0, count * 30.0);
+      final size = math.max(520.0, (radius + 105) * 2);
+      final center = Offset(size / 2, size / 2);
+      for (var i = 0; i < count; i++) {
+        final angle = -math.pi / 2 + i * 2 * math.pi / count;
+        positions[_arcs[i].id] = center + Offset(
+          math.cos(angle) * radius,
+          math.sin(angle) * radius,
+        );
+      }
+      return (size, positions);
+    }
+
+    // Center one node only on larger graphs, then fill rings.
+    final ringCount = (count - 2) ~/ 8 + 1;
+    final size = math.max(580.0, 2 * (ringCount * 190.0 + 110));
+    final center = Offset(size / 2, size / 2);
     positions[_arcs.first.id] = center;
     var index = 1;
-    var currentRing = 1;
-    while (index < count) {
-      final onRing = math.min(currentRing * 6, count - index);
-      final distance = currentRing * 142.0;
-      for (var slot = 0; slot < onRing; slot++) {
-        final angle = -math.pi / 2 + 2 * math.pi * slot / onRing;
+    for (var ring = 1; index < count; ring++) {
+      final slots = math.min(ring * 8, count - index);
+      final radius = ring * 190.0;
+      for (var i = 0; i < slots; i++) {
+        final angle = -math.pi / 2 + i * 2 * math.pi / slots;
         positions[_arcs[index].id] = center + Offset(
-          math.cos(angle) * distance,
-          math.sin(angle) * distance,
+          math.cos(angle) * radius,
+          math.sin(angle) * radius,
         );
         index++;
       }
-      currentRing++;
     }
-    return (canvasSize, positions);
+    return (size, positions);
   }
 
   @override
   Widget build(BuildContext context) {
+    final selected = _selectedArc;
+    final relatedCount = _relatedIds.length;
     return Scaffold(
       appBar: AppBar(
         title: const Text('Карта арок'),
@@ -126,7 +170,10 @@ class _ArcMapScreenState extends State<ArcMapScreen> {
                       children: [
                         Text('Не удалось загрузить карту: $_error'),
                         const SizedBox(height: 12),
-                        FilledButton(onPressed: _load, child: const Text('Повторить')),
+                        FilledButton(
+                          onPressed: _load,
+                          child: const Text('Повторить'),
+                        ),
                       ],
                     ),
                   ),
@@ -147,8 +194,8 @@ class _ArcMapScreenState extends State<ArcMapScreen> {
                           ),
                           const SizedBox(height: 4),
                           const Text(
-                            'Раздвигай двумя пальцами для увеличения, двигай карту и нажимай на арки.',
-                            style: TextStyle(color: Color(0xFF786E64)),
+                            'Нажми на арку, чтобы выделить её связи. Нажми повторно, чтобы открыть записи. Карту можно двигать и увеличивать.',
+                            style: TextStyle(color: _muted, fontSize: 12),
                           ),
                           const SizedBox(height: 8),
                           OutlinedButton.icon(
@@ -156,6 +203,43 @@ class _ArcMapScreenState extends State<ArcMapScreen> {
                             icon: const Icon(Icons.add_link),
                             label: const Text('Управлять связями'),
                           ),
+                          if (selected != null) ...[
+                            const SizedBox(height: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF0E3D0),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      '${selected.name} · связей: $relatedCount',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                  TextButton(
+                                    onPressed: () => _openArc(selected),
+                                    child: const Text('Записи'),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Снять выделение',
+                                    icon: const Icon(Icons.close, size: 19),
+                                    onPressed: () =>
+                                        setState(() => _selectedArcId = null),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -179,6 +263,7 @@ class _ArcMapScreenState extends State<ArcMapScreen> {
 
   Widget _graph() {
     final (canvasSize, positions) = _positions();
+    final relatedIds = _relatedIds;
     return ClipRect(
       child: InteractiveViewer(
         alignment: Alignment.center,
@@ -193,53 +278,83 @@ class _ArcMapScreenState extends State<ArcMapScreen> {
             children: [
               Positioned.fill(
                 child: CustomPaint(
-                  painter: _LinkPainter(links: _links, positions: positions),
+                  painter: _LinkPainter(
+                    links: _links,
+                    positions: positions,
+                    selectedId: _selectedArcId,
+                  ),
                 ),
               ),
-              for (var index = 0; index < _arcs.length; index++)
+              for (final arc in _arcs)
                 Positioned(
-                  left: positions[_arcs[index].id]!.dx - _diameter / 2,
-                  top: positions[_arcs[index].id]!.dy - _diameter / 2,
-                  width: _diameter,
-                  height: _diameter,
-                  child: Material(
-                    color: index == 0 ? const Color(0xFFE6D1AE) : _background,
-                    elevation: 3,
-                    shadowColor: const Color(0x559D783B),
-                    shape: CircleBorder(
-                      side: BorderSide(color: _accent.withValues(alpha: 0.65), width: 1.5),
-                    ),
-                    child: InkWell(
-                      customBorder: const CircleBorder(),
-                      onTap: () => _openArc(_arcs[index]),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Text(
-                              _arcs[index].name,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                                color: Color(0xFF302B27),
+                  left: positions[arc.id]!.dx - _diameter(arc) / 2,
+                  top: positions[arc.id]!.dy - _diameter(arc) / 2,
+                  width: _diameter(arc),
+                  height: _diameter(arc),
+                  child: Builder(
+                    builder: (context) {
+                      final selected = arc.id == _selectedArcId;
+                      final dimmed = _selectedArcId != null &&
+                          !selected &&
+                          !relatedIds.contains(arc.id);
+                      return Opacity(
+                        opacity: dimmed ? 0.38 : 1,
+                        child: Material(
+                          color: selected
+                              ? const Color(0xFFD8B77E)
+                              : relatedIds.contains(arc.id)
+                                  ? const Color(0xFFEAD8B9)
+                                  : _background,
+                          elevation: selected ? 6 : 3,
+                          shadowColor: const Color(0x559D783B),
+                          shape: CircleBorder(
+                            side: BorderSide(
+                              color: _accent.withValues(
+                                alpha: selected ? 1 : 0.65,
+                              ),
+                              width: selected ? 3 : 1.5,
+                            ),
+                          ),
+                          child: InkWell(
+                            customBorder: const CircleBorder(),
+                            onTap: () {
+                              if (_selectedArcId == arc.id) {
+                                _openArc(arc);
+                              } else {
+                                setState(() => _selectedArcId = arc.id);
+                              }
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 6),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Text(
+                                    arc.name,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF302B27),
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    '${arc.entryCount} зап.',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      color: _muted,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                            const SizedBox(height: 3),
-                            Text(
-                              '${_arcs[index].entryCount} зап.',
-                              style: const TextStyle(
-                                fontSize: 11,
-                                color: Color(0xFF786E64),
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
-                      ),
-                    ),
+                      );
+                    },
                   ),
                 ),
             ],
@@ -251,26 +366,39 @@ class _ArcMapScreenState extends State<ArcMapScreen> {
 }
 
 class _LinkPainter extends CustomPainter {
-  const _LinkPainter({required this.links, required this.positions});
+  const _LinkPainter({
+    required this.links,
+    required this.positions,
+    required this.selectedId,
+  });
 
   final List<ArcLink> links;
   final Map<int, Offset> positions;
+  final int? selectedId;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final paint = Paint()
-      ..color = const Color(0xFF9D783B)
-      ..strokeWidth = 3
-      ..strokeCap = StrokeCap.round
-      ..style = PaintingStyle.stroke;
     for (final link in links) {
       final start = positions[link.firstId];
       final end = positions[link.secondId];
-      if (start != null && end != null) canvas.drawLine(start, end, paint);
+      if (start == null || end == null) continue;
+      final active = selectedId == null ||
+          link.firstId == selectedId ||
+          link.secondId == selectedId;
+      final paint = Paint()
+        ..color = active
+            ? const Color(0xFF9D783B)
+            : const Color(0x449D783B)
+        ..strokeWidth = active && selectedId != null ? 4 : 2.5
+        ..strokeCap = StrokeCap.round
+        ..style = PaintingStyle.stroke;
+      canvas.drawLine(start, end, paint);
     }
   }
 
   @override
   bool shouldRepaint(covariant _LinkPainter oldDelegate) =>
-      oldDelegate.links != links || oldDelegate.positions != positions;
+      oldDelegate.links != links ||
+      oldDelegate.positions != positions ||
+      oldDelegate.selectedId != selectedId;
 }
