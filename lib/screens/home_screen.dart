@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 
 import '../database/diary_database.dart';
 import '../models/diary_models.dart';
@@ -9,6 +9,7 @@ import 'arc_links_screen.dart';
 import 'arc_map_screen.dart';
 import 'entry_detail.dart';
 import 'entry_editor.dart';
+import 'motif_suggestions_screen.dart';
 import 'mood_history.dart';
 import 'questions_screen.dart';
 import 'search_screen.dart';
@@ -389,6 +390,15 @@ class _HomeScreenState extends State<HomeScreen> {
     hint: 'Повторяющиеся темы твоего дневника',
     onAdd: _createMotif,
     children: [
+      Card(
+        child: ListTile(
+          leading: const Icon(Icons.auto_awesome_outlined, color: _accent),
+          title: const Text('Найти повторяющиеся мотивы'),
+          subtitle: const Text('Предложения на основе твоих записей'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => _open(const MotifSuggestionsScreen()),
+        ),
+      ),
       for (final motif in motifs)
         _directoryItem(
           name: motif.name,
