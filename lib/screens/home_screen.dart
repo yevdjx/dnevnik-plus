@@ -5,6 +5,8 @@ import '../database/diary_database.dart';
 import '../models/diary_models.dart';
 import '../security/security_settings_screen.dart';
 import 'reflection_settings_screen.dart';
+import 'study_screen.dart';
+import '../services/study_v18.dart';
 import 'arc_detail.dart';
 import 'arc_links_screen.dart';
 import 'arc_map_screen.dart';
@@ -31,6 +33,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   static const _moods = ['😢', '😕', '😐', '🙂', '😄'];
   int selectedTab = 0;
+  StudyV18? _studyV18;
   bool _arcJournalMode = false;
   static const _modeStorage = FlutterSecureStorage();
 
@@ -38,6 +41,7 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final mode = await _modeStorage.read(key: 'journal_mode_v17');
       if (!mounted) return;
+      if (_studyV18 != null && !_studyV18!.completed) return;
       setState(() => _arcJournalMode = mode == 'arcs');
     } catch (_) {
       // Keep the default linear mode if device storage is unavailable.
@@ -45,6 +49,12 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _setJournalMode(bool arcsMode) async {
+    if (_studyV18 != null && !_studyV18!.completed) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Во время исследования режим закреплён. Управление — в Настройках → Исследование.'),
+      ));
+      return;
+    }
     setState(() => _arcJournalMode = arcsMode);
     try {
       await _modeStorage.write(
@@ -80,6 +90,7 @@ class _HomeScreenState extends State<HomeScreen> {
       final fetchedArcs = await database.getArcs();
       final fetchedMotifs = await database.getMotifs();
       final fetchedMoods = await database.getMoodLogs();
+      final currentStudy = await StudyV18Store.read();
       final groups = <String, List<DiaryEntry>>{};
       for (final entry in fetchedEntries) {
         final location = (await database.getEntryContext(entry.id)).place.trim();
@@ -93,6 +104,10 @@ class _HomeScreenState extends State<HomeScreen> {
         arcs = fetchedArcs;
         motifs = fetchedMotifs;
         moods = fetchedMoods;
+        _studyV18 = currentStudy;
+        if (currentStudy != null && !currentStudy.completed) {
+          _arcJournalMode = currentStudy.arcMode;
+        }
         placeGroups = groups;
         loading = false;
       });
@@ -531,6 +546,8 @@ class _HomeScreenState extends State<HomeScreen> {
         () => _open(const SecuritySettingsScreen())),
       _settingsTile(Icons.lightbulb_outline, 'Вопросы для рефлексии',
         () => _open(const ReflectionSettingsScreen())),
+      _settingsTile(Icons.science_outlined, 'Исследование: 2 × 3 дня',
+        () => _open(const StudyScreen())),
       const SizedBox(height: 16),
       const Padding(
         padding: EdgeInsets.all(12),
@@ -584,7 +601,15 @@ class _HomeScreenState extends State<HomeScreen> {
         child: NavigationBar(
           selectedIndex: selectedTab,
           labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
-          onDestinationSelected: (index) => setState(() => selectedTab = index),
+          onDestinationSelected: (index) {
+  if (index == 1 && _studyV18 != null && !_studyV18!.completed && !_studyV18!.arcMode) {
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+      content: Text('Во время этапа «Лента» раздел «Арки» закрыт для сравнения режимов.'),
+    ));
+    return;
+  }
+  setState(() => selectedTab = index);
+},
           destinations: const [
             NavigationDestination(
               icon: Icon(Icons.home_outlined),
