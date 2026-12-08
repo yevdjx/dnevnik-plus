@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../database/diary_database.dart';
 import '../models/diary_models.dart';
 import '../security/security_settings_screen.dart';
+import 'reflection_settings_screen.dart';
 import 'arc_detail.dart';
 import 'arc_links_screen.dart';
 import 'arc_map_screen.dart';
@@ -439,6 +440,8 @@ class _HomeScreenState extends State<HomeScreen> {
         () => _open(const WellbeingScreen())),
       _settingsTile(Icons.lock_outline, 'Безопасность и PIN',
         () => _open(const SecuritySettingsScreen())),
+      _settingsTile(Icons.lightbulb_outline, 'Вопросы для рефлексии',
+        () => _open(const ReflectionSettingsScreen())),
       const SizedBox(height: 16),
       const Padding(
         padding: EdgeInsets.all(12),

@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 
 import '../database/diary_database.dart';
 import '../models/diary_models.dart';
+import '../services/reflection_prompts.dart';
 
 class EntryEditor extends StatefulWidget {
   const EntryEditor({super.key, this.entry});
@@ -36,6 +37,7 @@ class _EntryEditorState extends State<EntryEditor> {
   Set<int> selectedArcIds = {};
   bool isLoading = true;
   bool isSaving = false;
+  bool _reflectionEnabled = false;
   String? visibilityKind;
   DateTime? visibleAt;
   final List<Uint8List> pendingImages = [];
@@ -60,6 +62,12 @@ class _EntryEditorState extends State<EntryEditor> {
     contentController = TextEditingController(text: widget.entry?.content ?? '');
     selectedMood = (widget.entry?.mood ?? 2).clamp(0, 4).toInt();
     loadArcs();
+    _loadReflectionPreference();
+  }
+
+  Future<void> _loadReflectionPreference() async {
+    final enabled = await ReflectionPreferences.isEnabled();
+    if (mounted) setState(() => _reflectionEnabled = enabled);
   }
 
   Future<void> loadArcs() async {
@@ -417,6 +425,21 @@ class _EntryEditorState extends State<EntryEditor> {
                 ),
               ),
               const SizedBox(height: 12),
+              if (_reflectionEnabled)
+                ReflectionPromptCard(
+                  mood: selectedMood,
+                  onInsert: (question) {
+                    final existing = contentController.text.trimRight();
+                    final result = existing.isEmpty
+                        ? '$question\n'
+                        : '$existing\n\n$question\n';
+                    contentController.text = result;
+                    contentController.selection = TextSelection.collapsed(
+                      offset: result.length,
+                    );
+                  },
+                ),
+              if (_reflectionEnabled) const SizedBox(height: 12),
               OutlinedButton.icon(
                 onPressed: isLoading || isSaving || pickingImage ? null : pickImage,
                 icon: const Icon(Icons.add_photo_alternate_outlined),
