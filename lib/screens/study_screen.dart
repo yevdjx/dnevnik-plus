@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../services/study_v18.dart';
+import '../services/study_analytics_v19.dart';
 
 class StudyScreen extends StatefulWidget {
   const StudyScreen({super.key});
@@ -42,6 +43,7 @@ class _StudyScreenState extends State<StudyScreen> {
     setState(() => _busy = true);
     try {
       final value = StudyV18.start(DateTime.now());
+      await StudyAnalyticsV19.clear();
       await StudyV18Store.save(value);
       if (!mounted) return;
       setState(() => _study = value);
@@ -97,6 +99,7 @@ class _StudyScreenState extends State<StudyScreen> {
     setState(() => _busy = true);
     try {
       await StudyV18Store.delete();
+      await StudyAnalyticsV19.clear();
       if (!mounted) return;
       setState(() { _study = null; _consent = false; _parentConsent = false; });
     } catch (e) {
@@ -196,6 +199,8 @@ class _StudyScreenState extends State<StudyScreen> {
             _survey(),
           ],
         ],
+        const SizedBox(height: 18),
+        _analytics(study),
         const SizedBox(height: 20),
         OutlinedButton.icon(
           onPressed: _busy ? null : _withdraw,
@@ -205,6 +210,59 @@ class _StudyScreenState extends State<StudyScreen> {
       ],
     );
   }
+
+  Widget _analytics(StudyV18 study) => FutureBuilder<StudyAnalyticsSnapshot>(
+    future: StudyAnalyticsV19.read(forStudy: study),
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return const Text('Статистика пока недоступна.');
+      }
+      if (!snapshot.hasData) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      final stats = snapshot.data!;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text('Статистика использования',
+              style: TextStyle(fontSize: 19, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 6),
+          const Text('Считаются только действия во время исследования. '
+              'Тексты записей не анализируются. Данные не отправляются.'),
+          const SizedBox(height: 10),
+          _metricCard('Лента', stats.metricsForMode(study, arcs: false)),
+          _metricCard('Арки', stats.metricsForMode(study, arcs: true)),
+          const SizedBox(height: 5),
+          const Text('Активный день — день с хотя бы одним учтённым действием. '
+              'Открытие старой записи — просмотр записи старше 24 часов.'),
+          TextButton.icon(
+            onPressed: () => setState(() {}),
+            icon: const Icon(Icons.refresh),
+            label: const Text('Обновить статистику'),
+          ),
+        ],
+      );
+    },
+  );
+
+  Widget _metricCard(String mode, StudyStageMetrics metrics) => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(mode, style: const TextStyle(fontSize: 17,
+              fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          Text('Создано записей: ${metrics.createdEntries}'),
+          Text('Активных дней: ${metrics.activeDays}'),
+          Text('Открытий старых записей: ${metrics.oldEntryOpens}'),
+          Text('Использовано подсказок: ${metrics.promptUses}'),
+          Text('Создано связей арок: ${metrics.arcLinksCreated}'),
+        ],
+      ),
+    ),
+  );
 
   Widget _survey() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,

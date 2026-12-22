@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../services/study_analytics_v19.dart';
 
 import '../database/diary_database.dart';
 import '../models/diary_models.dart';
@@ -100,6 +101,7 @@ class _ArcLinksScreenState extends State<ArcLinksScreen> {
     setState(() => _busy = true);
     try {
       final added = await DiaryDatabase.instance.addArcLink(pair[0], pair[1]);
+      if (added) StudyAnalyticsV19.record('arcLinkCreated');
       await _reload();
       if (mounted) _notify(added ? 'Арки связаны' : 'Такая связь уже существует');
     } catch (error) {

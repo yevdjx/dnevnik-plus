@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../database/diary_database.dart';
 import '../models/diary_models.dart';
 import 'entry_editor.dart';
+import '../services/study_analytics_v19.dart';
 
 class EntryDetail extends StatefulWidget {
   const EntryDetail({super.key, required this.entry});
@@ -24,6 +25,10 @@ class _EntryDetailState extends State<EntryDetail> {
   @override
   void initState() {
     super.initState();
+    if (widget.entry.createdAt.isBefore(
+        DateTime.now().subtract(const Duration(hours: 24)))) {
+      StudyAnalyticsV19.record('oldEntryOpened');
+    }
     loadMetadata();
   }
 

@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import '../database/diary_database.dart';
 import '../models/diary_models.dart';
 import '../services/reflection_prompts.dart';
+import '../services/study_analytics_v19.dart';
 
 class EntryEditor extends StatefulWidget {
   const EntryEditor({super.key, this.entry});
@@ -161,6 +162,9 @@ class _EntryEditorState extends State<EntryEditor> {
           lifePeriod: periodController.text,
         ),
       );
+      if (widget.entry == null) {
+        StudyAnalyticsV19.record('entryCreated');
+      }
       if (!mounted) return;
       Navigator.pop(context, true);
     } catch (error) {
@@ -429,6 +433,7 @@ class _EntryEditorState extends State<EntryEditor> {
                 ReflectionPromptCard(
                   mood: selectedMood,
                   onInsert: (question) {
+                    StudyAnalyticsV19.record('promptUsed');
                     final existing = contentController.text.trimRight();
                     final result = existing.isEmpty
                         ? '$question\n'
