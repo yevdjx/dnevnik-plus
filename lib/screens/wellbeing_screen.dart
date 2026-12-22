@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'who5_screen.dart';
 
 import '../database/diary_database.dart';
 import '../models/diary_models.dart';
@@ -104,13 +105,21 @@ class _WellbeingScreenState extends State<WellbeingScreen> {
       appBar: AppBar(title: const Text('Самочувствие')),
       body: loading ? const Center(child: CircularProgressIndicator()) :
       ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 100), children: [
+        OutlinedButton.icon(
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute(builder: (_) => const Who5Screen()),
+          ),
+          icon: const Icon(Icons.monitor_heart_outlined),
+          label: const Text('Отдельная анкета WHO-5 (14 дней)'),
+        ),
+        const SizedBox(height: 12),
         const Text('Еженедельная проверка себя',
           style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
         const SizedBox(height: 8),
         const Text('Оцени последнюю неделю от 0 (совсем нет) до 4 (очень). '
           'Это личный инструмент наблюдения, не диагноз и не медицинский тест.'),
         if (isRecent) const Padding(padding: EdgeInsets.only(top: 12),
-          child: Text('Ты уже заполняла опросник за последние 7 дней. '
+          child: Text('Опросник уже заполнен за последние 7 дней. '
             'Можешь заполнить ещё раз по желанию.')),
         const SizedBox(height: 16),
         for (final q in active) Card(child: Padding(

@@ -116,6 +116,60 @@ class _SecuritySettingsScreenState extends State<SecuritySettingsScreen> {
     }
   }
 
+
+  Future<void> _disablePin() async {
+    if (busy) return;
+    final controller = TextEditingController();
+    final entered = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Отключить PIN?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Text('Для подтверждения введи текущий PIN. Шифрование базы данных не будет отключено.'),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              autofocus: true,
+              obscureText: true,
+              keyboardType: TextInputType.number,
+              decoration: const InputDecoration(labelText: 'Текущий PIN'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Отмена'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, controller.text),
+            child: const Text('Отключить'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (!mounted || entered == null) return;
+    setState(() { busy = true; error = null; });
+    try {
+      await PinSecurity.instance.disablePin(entered);
+      if (!mounted) return;
+      oldPin.clear();
+      newPin.clear();
+      confirm.clear();
+      setState(() {});
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('PIN отключён. Его можно включить снова.')),
+      );
+    } catch (e) {
+      if (mounted) setState(() => error = 'Не удалось отключить PIN: $e');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final enabled = PinSecurity.instance.enabled;
@@ -151,6 +205,41 @@ class _SecuritySettingsScreenState extends State<SecuritySettingsScreen> {
         FilledButton.icon(onPressed: busy ? null : _save,
           icon: const Icon(Icons.lock),
           label: Text(busy ? 'Сохранение...' : 'Сохранить PIN')),
+        if (enabled) ...[
+          const SizedBox(height: 22),
+          Text('Повторный запрос PIN', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 8),
+          DropdownButtonFormField<int>(
+            initialValue: PinSecurity.instance.inactivityTimeoutSeconds,
+            decoration: const InputDecoration(
+              labelText: 'Интервал неактивности',
+              border: OutlineInputBorder(),
+            ),
+            items: const [
+              DropdownMenuItem(value: 0, child: Text('0 — при каждом возвращении')),
+              DropdownMenuItem(value: 60, child: Text('Через 1 минуту')),
+              DropdownMenuItem(value: 300, child: Text('Через 5 минут')),
+              DropdownMenuItem(value: 900, child: Text('Через 15 минут')),
+              DropdownMenuItem(value: 1800, child: Text('Через 30 минут')),
+            ],
+            onChanged: busy ? null : (seconds) async {
+              if (seconds == null) return;
+              try {
+                await PinSecurity.instance.setInactivityTimeout(seconds);
+              } catch (e) {
+                if (mounted) setState(() => error = 'Не удалось сохранить интервал: $e');
+              }
+            },
+          ),
+          const SizedBox(height: 8),
+          const Text('Если приложение закрыто или перезапущено, PIN потребуется снова. Ноль означает запрос при каждом возврате из фона.'),
+          const SizedBox(height: 12),
+          OutlinedButton.icon(
+            onPressed: busy ? null : _disablePin,
+            icon: const Icon(Icons.lock_open_outlined),
+            label: const Text('Отключить PIN с подтверждением'),
+          ),
+        ],
         const Divider(height: 40),
         Text('Шифрование SQLite (экспериментально)',
           style: Theme.of(context).textTheme.titleLarge),

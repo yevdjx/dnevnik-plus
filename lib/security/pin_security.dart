@@ -13,6 +13,9 @@ class PinSecurity extends ChangeNotifier {
   static const _storage = FlutterSecureStorage();
   static const _saltKey = 'pin_salt_v1';
   static const _hashKey = 'pin_hash_v1';
+  // v2.0: seconds of inactivity before the next PIN prompt.
+  static const _timeoutKey = 'pin_inactivity_timeout_seconds_v20';
+  static const allowedTimeoutSeconds = <int>[0, 60, 300, 900, 1800];
   static final _kdf = Pbkdf2(
     macAlgorithm: Hmac.sha256(),
     iterations: 120000,
@@ -25,6 +28,8 @@ class PinSecurity extends ChangeNotifier {
   String? initializationError;
   int failedAttempts = 0;
   DateTime? retryAfter;
+  int inactivityTimeoutSeconds = 300;
+  DateTime? _lastInteractionAt;
 
   static bool validPin(String value) =>
       RegExp(r'^\d{6,12}$').hasMatch(value);
@@ -39,6 +44,13 @@ class PinSecurity extends ChangeNotifier {
       }
       enabled = hash != null;
       locked = enabled;
+      final storedTimeout = int.tryParse(
+        await _storage.read(key: _timeoutKey) ?? '',
+      );
+      inactivityTimeoutSeconds = allowedTimeoutSeconds.contains(storedTimeout)
+          ? storedTimeout!
+          : 300;
+      _lastInteractionAt = DateTime.now();
       initializationError = null;
     } catch (_) {
       initializationError = 'Не удаётся проверить PIN в защищённом хранилище. '
@@ -67,6 +79,7 @@ class PinSecurity extends ChangeNotifier {
     await _storage.write(key: _hashKey, value: hash);
     enabled = true;
     locked = false;
+    _lastInteractionAt = DateTime.now();
     notifyListeners();
   }
 
@@ -98,6 +111,7 @@ class PinSecurity extends ChangeNotifier {
       failedAttempts = 0;
       retryAfter = null;
       locked = false;
+      _lastInteractionAt = DateTime.now();
     } else {
       failedAttempts++;
       if (failedAttempts >= 5) {
@@ -117,6 +131,71 @@ class PinSecurity extends ChangeNotifier {
     final hash = await _digest(newPin, salt);
     await _storage.write(key: _saltKey, value: base64Encode(salt));
     await _storage.write(key: _hashKey, value: hash);
+    notifyListeners();
+  }
+
+  /// A timeout of zero locks on every return from the background, but does
+  /// not endlessly relock while the user is actively inside the application.
+  static bool shouldRelock({
+    required DateTime lastInteraction,
+    required DateTime now,
+    required int timeoutSeconds,
+    required bool returningFromBackground,
+  }) {
+    if (timeoutSeconds == 0) return returningFromBackground;
+    if (timeoutSeconds < 0) throw ArgumentError.value(timeoutSeconds);
+    // Fail closed on significant backward device-clock changes.
+    if (now.isBefore(lastInteraction)) return true;
+    return now.difference(lastInteraction).inSeconds >= timeoutSeconds;
+  }
+
+  void recordUserActivity() {
+    if (enabled && !locked) _lastInteractionAt = DateTime.now();
+  }
+
+  void lockIfTimedOut({required bool returningFromBackground}) {
+    if (!enabled || locked || initializationError != null) return;
+    if (shouldRelock(
+      lastInteraction: _lastInteractionAt ?? DateTime.now(),
+      now: DateTime.now(),
+      timeoutSeconds: inactivityTimeoutSeconds,
+      returningFromBackground: returningFromBackground,
+    )) {
+      lock();
+    }
+  }
+
+  Future<void> setInactivityTimeout(int seconds) async {
+    if (!allowedTimeoutSeconds.contains(seconds)) {
+      throw ArgumentError.value(seconds, 'seconds');
+    }
+    await _storage.write(key: _timeoutKey, value: seconds.toString());
+    inactivityTimeoutSeconds = seconds;
+    notifyListeners();
+  }
+
+  /// Requires the valid current PIN. SQLCipher encryption remains untouched.
+  Future<void> disablePin(String currentPin) async {
+    if (!enabled || initializationError != null) {
+      throw StateError('PIN нельзя отключить в текущем состоянии');
+    }
+    if (!await verify(currentPin)) {
+      throw StateError('Неверный текущий PIN');
+    }
+    try {
+      // Delete the hash last; an interrupted operation fails closed on start.
+      await _storage.delete(key: _saltKey);
+      await _storage.delete(key: _hashKey);
+    } catch (_) {
+      locked = true;
+      notifyListeners();
+      rethrow;
+    }
+    enabled = false;
+    locked = false;
+    retryAfter = null;
+    failedAttempts = 0;
+    _lastInteractionAt = null;
     notifyListeners();
   }
 

@@ -1,4 +1,5 @@
 
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'pin_security.dart';
 
@@ -17,12 +18,19 @@ class SecurityGate extends StatefulWidget {
 class _SecurityGateState extends State<SecurityGate>
     with WidgetsBindingObserver {
   final security = PinSecurity.instance;
+  Timer? _inactivityTimer;
+  bool _backgrounded = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     security.addListener(_refresh);
+    _inactivityTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (!_backgrounded && mounted) {
+        security.lockIfTimedOut(returningFromBackground: false);
+      }
+    });
   }
 
   void _refresh() {
@@ -33,15 +41,24 @@ class _SecurityGateState extends State<SecurityGate>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.paused ||
+    if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
-      security.lock();
+      _backgrounded = true;
+      if (mounted) setState(() {});
+    } else if (state == AppLifecycleState.resumed) {
+      if (_backgrounded) {
+        security.lockIfTimedOut(returningFromBackground: true);
+      }
+      _backgrounded = false;
+      if (mounted) setState(() {});
     }
   }
 
   @override
   void dispose() {
     security.removeListener(_refresh);
+    _inactivityTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -55,12 +72,25 @@ class _SecurityGateState extends State<SecurityGate>
         if (!security.loading)
           ExcludeFocus(
             excluding: needsScreen,
-            child: widget.child,
+            child: Listener(
+              behavior: HitTestBehavior.translucent,
+              onPointerDown: (_) => security.recordUserActivity(),
+              child: widget.child,
+            ),
           )
         else
           const SizedBox.expand(),
 
 
+        // An obscuring layer prevents private content appearing in app previews
+        // while backgrounded without forcing a PIN on brief app switches.
+        if (_backgrounded && !security.loading)
+          const Positioned.fill(
+            child: ColoredBox(
+              color: Color(0xFFFAF8F3),
+              child: Center(child: Icon(Icons.lock_outline, size: 44)),
+            ),
+          ),
         if (needsScreen)
           Positioned.fill(
             child: HeroControllerScope.none(

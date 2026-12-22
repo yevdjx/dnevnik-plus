@@ -24,7 +24,7 @@ class DiaryDatabase {
     final db = await openDatabase(
       location.path,
       password: location.password,
-      version: 9,
+      version: 10,
       onConfigure: (db) async {
         await db.execute('PRAGMA foreign_keys = ON');
       },
@@ -46,6 +46,7 @@ class DiaryDatabase {
         await _createImageTable(db);
         await _createMediaTable(db);
         await _createArcLinksTable(db);
+        await _createWho5Table(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) await _createArcTables(db);
@@ -56,6 +57,7 @@ class DiaryDatabase {
         if (oldVersion < 7) await _createImageTable(db);
         if (oldVersion < 8) await _createMediaTable(db);
         if (oldVersion < 9) await _createArcLinksTable(db);
+        if (oldVersion < 10) await _createWho5Table(db);
       },
     );
     _database = db;
@@ -77,6 +79,19 @@ class DiaryDatabase {
       _database = null;
       _opening = null;
     }
+  }
+
+  /// WHO-5 stays separate from the existing weekly self-report questionnaire.
+  static Future<void> _createWho5Table(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS who5_assessments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        completed_at TEXT NOT NULL,
+        answers_json TEXT NOT NULL,
+        raw_score INTEGER NOT NULL CHECK(raw_score BETWEEN 0 AND 25),
+        percent_score INTEGER NOT NULL CHECK(percent_score BETWEEN 0 AND 100)
+      )
+    ''');
   }
 
   // v7: image bytes stay inside SQLCipher instead of an unencrypted file.
