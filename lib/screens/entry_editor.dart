@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import '../database/diary_database.dart';
 import '../models/diary_models.dart';
 import '../services/reflection_prompts.dart';
+import '../services/context_suggestions.dart';
 import '../services/study_analytics_v19.dart';
 
 class EntryEditor extends StatefulWidget {
@@ -35,6 +36,39 @@ class _EntryEditorState extends State<EntryEditor> {
   final peopleController = TextEditingController();
   final atmosphereController = TextEditingController();
   final periodController = TextEditingController();
+  final Map<String, List<ContextSuggestion>> _contextSuggestions = {};
+  final _contextFocusNodes = <String, FocusNode>{
+    'place': FocusNode(),
+    'time_of_day': FocusNode(),
+    'people': FocusNode(),
+    'atmosphere': FocusNode(),
+    'life_period': FocusNode(),
+  };
+
+  String _canonicalContext(String column, String value) {
+    final cleaned = ContextSuggestions.cleaned(value);
+    final key = ContextSuggestions.normalized(cleaned);
+    if (key.isEmpty) return '';
+    for (final option in _contextSuggestions[column] ?? const <ContextSuggestion>[]) {
+      if (ContextSuggestions.normalized(option.value) == key) {
+        return option.value;
+      }
+    }
+    return cleaned;
+  }
+
+  Future<void> _loadContextSuggestions() async {
+    try {
+      final result = <String, List<ContextSuggestion>>{};
+      for (final field in ContextSuggestions.allowedColumns) {
+        result[field] = await ContextSuggestions.load(field);
+      }
+      if (mounted) setState(() => _contextSuggestions.addAll(result));
+    } catch (error) {
+      // Suggestions are optional. Never block entry editing if lookup fails.
+      debugPrint('Context suggestions unavailable: $error');
+    }
+  }
   Set<int> selectedArcIds = {};
   bool isLoading = true;
   bool isSaving = false;
@@ -63,6 +97,7 @@ class _EntryEditorState extends State<EntryEditor> {
     contentController = TextEditingController(text: widget.entry?.content ?? '');
     selectedMood = (widget.entry?.mood ?? 2).clamp(0, 4).toInt();
     loadArcs();
+    _loadContextSuggestions();
     _loadReflectionPreference();
   }
 
@@ -128,6 +163,9 @@ class _EntryEditorState extends State<EntryEditor> {
     peopleController.dispose();
     atmosphereController.dispose();
     periodController.dispose();
+    for (final focus in _contextFocusNodes.values) {
+      focus.dispose();
+    }
     super.dispose();
   }
 
@@ -157,9 +195,11 @@ class _EntryEditorState extends State<EntryEditor> {
         newMedia: pendingMedia,
         removedMediaIds: removedMediaIds,
         entryContext: EntryContext(
-          place: placeController.text, timeOfDay: timeController.text,
-          people: peopleController.text, atmosphere: atmosphereController.text,
-          lifePeriod: periodController.text,
+          place: _canonicalContext('place', placeController.text),
+          timeOfDay: _canonicalContext('time_of_day', timeController.text),
+          people: _canonicalContext('people', peopleController.text),
+          atmosphere: _canonicalContext('atmosphere', atmosphereController.text),
+          lifePeriod: _canonicalContext('life_period', periodController.text),
         ),
       );
       if (widget.entry == null) {
@@ -359,15 +399,77 @@ class _EntryEditorState extends State<EntryEditor> {
     }
   }
 
-  Widget contextField(TextEditingController controller, String label) => Padding(
-    padding: const EdgeInsets.only(bottom: 10),
-    child: TextField(
-      controller: controller,
-      maxLength: 120,
-      decoration: InputDecoration(labelText: label,
-          border: const OutlineInputBorder(), counterText: ''),
-    ),
-  );
+  Widget contextField(TextEditingController controller, String label,
+      String column) {
+    final focusNode = _contextFocusNodes[column]!;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: RawAutocomplete<ContextSuggestion>(
+        textEditingController: controller,
+        focusNode: focusNode,
+        displayStringForOption: (option) => option.value,
+        optionsBuilder: (value) {
+          final query = ContextSuggestions.normalized(value.text);
+          final existing = _contextSuggestions[column] ?? const <ContextSuggestion>[];
+          final matches = existing.where((item) =>
+              query.isEmpty ||
+              ContextSuggestions.normalized(item.value).contains(query)).take(8).toList();
+          // Freeform values remain valid even if they have never occurred before.
+          if (query.isNotEmpty &&
+              !existing.any((item) => ContextSuggestions.normalized(item.value) == query)) {
+            matches.add(ContextSuggestion(
+              value: ContextSuggestions.cleaned(value.text), count: 0));
+          }
+          return matches;
+        },
+        fieldViewBuilder: (context, textController, focus, onSubmitted) =>
+            TextField(
+              controller: textController,
+              focusNode: focus,
+              maxLength: 120,
+              decoration: InputDecoration(
+                labelText: label,
+                helperText: 'Выбери подсказку или введи своё значение',
+                border: const OutlineInputBorder(),
+                counterText: '',
+              ),
+              onSubmitted: (_) => onSubmitted(),
+            ),
+        optionsViewBuilder: (context, onSelected, options) {
+          final choices = options.toList();
+          return Align(
+            alignment: Alignment.topLeft,
+            child: Material(
+              elevation: 5,
+              borderRadius: BorderRadius.circular(12),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 224, maxWidth: 350),
+                child: ListView.builder(
+                  shrinkWrap: true,
+                  padding: EdgeInsets.zero,
+                  itemCount: choices.length,
+                  itemBuilder: (context, index) {
+                    final option = choices[index];
+                    final isNew = option.count == 0;
+                    return ListTile(
+                      dense: true,
+                      leading: Icon(isNew ? Icons.add : Icons.history),
+                      title: Text(isNew
+                          ? 'Использовать «${option.value}»'
+                          : option.value),
+                      trailing: isNew ? null : Text('${option.count}'),
+                      onTap: () => onSelected(option),
+                    );
+                  },
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
 
   @override
   Widget build(BuildContext context) {
@@ -601,11 +703,11 @@ class _EntryEditorState extends State<EntryEditor> {
                   subtitle: const Text('Место, время, люди, атмосфера'),
                   childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
                   children: [
-                    contextField(placeController, 'Место'),
-                    contextField(timeController, 'Время суток'),
-                    contextField(peopleController, 'Люди рядом'),
-                    contextField(atmosphereController, 'Атмосфера / погода'),
-                    contextField(periodController, 'Период жизни'),
+                    contextField(placeController, 'Место', 'place'),
+                    contextField(timeController, 'Время суток', 'time_of_day'),
+                    contextField(peopleController, 'Люди рядом', 'people'),
+                    contextField(atmosphereController, 'Атмосфера / погода', 'atmosphere'),
+                    contextField(periodController, 'Период жизни', 'life_period'),
                   ],
                 ),
               ),
